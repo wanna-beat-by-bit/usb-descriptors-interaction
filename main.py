@@ -1,22 +1,79 @@
-from myusb.transport import usb_devices,usb_device,  device_descriptor, config_device_descriptors, walk_device_config
-from myusb.descriptors import USBDeviceDescriptor
+from myusb.descriptors import USBDeviceDescriptor, walk_device_config, USBStringDescriptor
+from myusb.render import render_configs
+from myusb.tree import build_tree
+from myusb.transport import usb_device, string_descriptor, langids, device_descriptor
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 FIXTURES_DIR = PROJECT_ROOT / "tests" / "fixtures"
 
-def main():
-    config = descriptor_from_path(FIXTURES_DIR / "0b95_1790_device_config.bin")
-    all_descriptors = walk_device_config(config)
-    
+    # device_strings(0x05e3, 0x0610)
 
+def main():
+    print('start')
+    device_strings(0x05e3, 0x0610)
+
+def device_strings(idVendor: int, idProduct: int):
+    device = usb_device(idVendor, idProduct) # hardcoded
+
+    # The language table has to come first: every text request must name a
+    # language, and this is the only way to learn one the device accepts.
+    languages = langids(device)
+    print("langids:", ", ".join(f"0x{lid:04x}" for lid in languages))
+
+    langid = languages[0]
+    descriptor = USBDeviceDescriptor.from_bytes(device_descriptor(device))
+    for label, index in [
+        ("iManufacturer", descriptor.iManufacturer),
+        ("iProduct", descriptor.iProduct),
+        ("iSerialNumber", descriptor.iSerialNumber),
+    ]:
+        # Index 0 is the "no such string" sentinel. Asking for it would return
+        # the LANGID table, which decodes to garbage rather than failing.
+        if index == 0:
+            print(f"{label}: -")
+            continue
+        raw = string_descriptor(device, index, langid)
+        desc = USBStringDescriptor.from_bytes(raw)
+        # print(f"{label}: {raw[2:raw[0]].decode('utf-16-le')!r}")
+        print(desc)
+
+
+def tree_output():
+    """Render every captured fixture as a config -> interface -> endpoint tree.
+
+    Reads only from disk, so this runs with nothing plugged in and pyusb
+    uninstalled -- transport.py is never imported.
+    """
+    for path in sorted(FIXTURES_DIR.glob("*_device_config.bin")):
+        vid, pid, *_ = path.stem.split("_")
+        print(f"=== {vid}:{pid} ===")
+
+        config = descriptor_from_path(path)
+        tree = build_tree(walk_device_config(config))
+        print(render_configs(tree))
+        print()
 
 def get_config_descriptor():
-    vid, pid = 0x0b95, 0x1790
-    mouse = usb_device(vid, pid)
-    path = FIXTURES_DIR / "0b95_1790_device_config.bin"
-    config = config_device_descriptors(mouse)
-    export(path, config)
+    """Re-capture config fixtures from live hardware.
+
+    transport.py is imported here rather than at module scope so that main()
+    stays runnable without pyusb or libusb installed.
+    """
+    from myusb.transport import config_device_descriptors, usb_device
+
+    device_ids = [
+        (0x0b95, 0x1790),
+        (0x0d8c, 0x016c),
+        (0x04a5, 0x8004),
+        (0x05e3, 0x0610),
+        (0x05e3, 0x0626),
+    ]
+    for d_id in device_ids:
+        device = usb_device(d_id[0], d_id[1])
+        path = FIXTURES_DIR / f"{d_id[0]:04x}_{d_id[1]:04x}_device_config.bin"
+        config = config_device_descriptors(device)
+        export(path, config)
 
 def output_descriptors():
     device_paths = [

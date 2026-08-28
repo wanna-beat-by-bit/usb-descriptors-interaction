@@ -394,6 +394,50 @@ diff /tmp/ref.txt /tmp/mine.txt
 Don't chase byte-identical formatting — that's busywork. Chase **identical field
 values**.
 
+### ⚠️ On macOS, `lsusb` is not a reference implementation
+
+The recipe above is a Linux instruction. Homebrew's `lsusb` is a bash script that
+scrapes `system_profiler`; its entire `-v` implementation is one line:
+
+```bash
+verbose () { system_profiler SPUSBDataType; }
+```
+
+It never issues a control transfer. It knows VID, PID, speed and location — and
+nothing else. There is no config descriptor, no interfaces, no endpoints in its
+output, so there is nothing to diff your tree against.
+
+**Use `ioreg` instead.** It reads the IOKit registry, which the kernel populated from
+the very descriptors you are parsing:
+
+```bash
+# Every interface the kernel enumerated, with the fields you decode in Checkpoint 5
+ioreg -r -c IOUSBHostInterface -l | grep -E '^\+-o|bInterfaceNumber|bAlternateSetting|bNumEndpoints|bInterfaceClass|idVendor|idProduct'
+
+# Device-level view: bcdUSB, bMaxPacketSize0, bNumConfigurations, string descriptors
+ioreg -r -c IOUSBHostDevice -l
+
+# Endpoint properties (address, transfer type, max packet size)
+ioreg -r -c IOUSBHostPipe -l
+```
+
+`-r` roots the output at matching objects; without it, a query that matches nothing
+dumps the whole registry and looks like it worked.
+
+Two things to know before you trust the output:
+
+- **`ioreg` prints decimal, your parser prints hex.** `"idVendor" = 3468` is
+  `0x0D8C`. Convert before concluding you have a bug.
+- **`ioreg` shows only the *active* alternate setting.** A device whose config blob
+  carries six interface descriptors may show four `IOUSBHostInterface` nodes, all at
+  `bAlternateSetting = 0`. That is not a mismatch — alternates you did not select are
+  simply not instantiated. Your walk sees every descriptor in the blob; `ioreg` sees
+  the ones currently in use. For alt settings, hand-decode the fixture against the
+  spec tables instead.
+
+For a blob of 25–70 bytes, hand-decoding against §9.6 is genuinely the fastest check
+available, and it is the skill this project is actually selling.
+
 **Done when:** every field value matches for at least one device with multiple
 interfaces and at least one bulk or interrupt endpoint.
 
@@ -469,9 +513,16 @@ endianness discipline is the whole game.
 - **USB 2.0 specification**, chapter 9 ("USB Device Framework") — the only chapter you
   need. Descriptor layouts are in §9.6, standard requests in §9.4.
   Free at [usb.org/documents](https://www.usb.org/documents).
-- `system_profiler SPUSBDataType` — macOS's own view, useful as a sanity check.
-- `lsusb -v` — the reference output you're matching.
+- `ioreg -r -c IOUSBHostInterface -l` — **the practical reference on macOS.** See the
+  callout in Checkpoint 7 for why, and for the two gotchas (decimal output, active
+  alternate setting only).
+- `system_profiler SPUSBDataType` — macOS's own view, useful as a sanity check. May
+  return nothing depending on how it's invoked; `ioreg` is the more reliable of the two.
+- `lsusb -v` — the reference output you're matching *on Linux*. The Homebrew build is a
+  `system_profiler` wrapper and cannot show descriptors.
 
 Chapter 9 is the document you'll live inside during Project 2. Getting comfortable with
 it now, on a task where failure is a Python traceback instead of silence, is the entire
 point of this project.
+
+

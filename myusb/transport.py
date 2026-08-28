@@ -1,9 +1,6 @@
 from typing import Iterator, cast
-from typing import Any
 
-import myusb.descriptors
 import usb.core
-
 
 
 def usb_devices() -> list[usb.core.Device]:
@@ -11,7 +8,7 @@ def usb_devices() -> list[usb.core.Device]:
     return list(cast(Iterator[usb.core.Device], usb.core.find(find_all=True)))
 
 def usb_device(idVendor: int, idProduct: int) -> usb.core.Device:
-    return usb.core.find(idVendor=0x0b95, idProduct=0x1790)
+    return usb.core.find(idVendor=idVendor, idProduct=idProduct)
 
 def device_descriptor(device: usb.core.Device) -> bytes:
     """ Creats device descriptor request to usb device """
@@ -44,27 +41,41 @@ def config_device_descriptors(device: usb.core.Device) -> bytes:
        data_or_wLength=cfg_desc_len,           # whole length of configuration
     )
     return bytes(full)
-    
-def walk_device_config(config: bytes) -> list[Any]:
-    cursor = 0
-    descriptors = []
-    while cursor + 2 <= len(config):
-        bLength = config[cursor]
-        if bLength == 0:
-            raise ValueError("zero length descriptor") # avoid infinite loop
-        if cursor + bLength > len(config):
-            raise ValueError("descriptor length out of blob") # avoid infinite loop
-        bDescriptorType = config[cursor + 1]
 
-        
-        chunk = config[cursor: cursor + bLength]
-        if bDescriptorType == 0x02: # config descriptor
-            descriptors.append(myusb.descriptors.USBConfigurationDescriptor.from_bytes(chunk))
-        elif bDescriptorType == 0x04: # interface
-            descriptors.append(myusb.descriptors.USBInterfaceDescriptor.from_bytes(chunk))
-        elif bDescriptorType == 0x05: # endpoint
-            descriptors.append(myusb.descriptors.USBEndpointDescriptor.from_bytes(chunk))
-        
-        cursor += bLength
+def string_descriptor(device: usb.core.Device, index: int, langid: int = 0) -> bytes:
+    """ Fetch string descriptor `index`, in language `langid`.
 
-    return descriptors
+    Index 0 is not text: it is the table of LANGIDs the device supports, and
+    it takes langid=0 because no language is known yet. Every other index is
+    UTF-16LE text and needs a langid taken from that table.
+    """
+    resp = device.ctrl_transfer(
+       bmRequestType= 0x80,         # direction=IN, type=standard, recipient=device
+       bRequest=0x06,               # GET_DESCRIPTOR
+       wValue = (0x03 << 8) | index,    # descriptor type 0x03 (STRING)
+       wIndex= langid,
+       # bLength is one byte, so no string descriptor can exceed 255 and this
+       # can never under-ask. No peek-then-refetch needed, unlike the config
+       # descriptor with its 16-bit wTotalLength.
+       data_or_wLength= 255,
+    )
+
+    return bytes(resp)
+
+
+def langids(device: usb.core.Device) -> list[int]:
+    """ The languages this device offers its strings in.
+
+    Fetched once per device: string index 0 returns bLength, bDescriptorType,
+    then (bLength - 2) / 2 little-endian LANGIDs.
+    """
+    table = string_descriptor(device, 0)
+    bLength = table[0]
+
+    languages = []
+    # Start at 2 to skip the header, step by 2 because a LANGID is 16 bits,
+    # and stop at bLength rather than len(table): wLength was 255, so anything
+    # past bLength is not part of this descriptor.
+    for offset in range(2, bLength, 2):
+        languages.append(int.from_bytes(table[offset:offset + 2], "little"))
+    return languages
