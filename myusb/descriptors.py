@@ -112,14 +112,14 @@ class USBUnknownDescriptor:
 @dataclass
 class USBStringDescriptor:
     bLength: int
-    bDescriptorType: str
+    bDescriptorType: int
     text: str
 
     @classmethod
     def from_bytes(cls, data: bytes) -> "USBStringDescriptor":
         bLength, bDescriptorType = struct.unpack_from("<BB", data)
-        langs = data[2:bLength].decode("utf-16-le").rstrip("\x00")
-        return cls(bLength, descriptor_type_name(bDescriptorType), langs)
+        text = data[2:bLength].decode("utf-16-le").rstrip("\x00")
+        return cls(bLength, bDescriptorType, text)
 
 
 # A descriptor stream is a discriminated union, tagged by bDescriptorType on the

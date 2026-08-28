@@ -11,7 +11,7 @@ FIXTURES_DIR = PROJECT_ROOT / "tests" / "fixtures"
 
 def main():
     print('start')
-    device_strings(0x05e3, 0x0610)
+    device_strings(0x0d8c, 0x016c)
 
 def device_strings(idVendor: int, idProduct: int):
     device = usb_device(idVendor, idProduct) # hardcoded
@@ -33,10 +33,9 @@ def device_strings(idVendor: int, idProduct: int):
         if index == 0:
             print(f"{label}: -")
             continue
-        raw = string_descriptor(device, index, langid)
-        desc = USBStringDescriptor.from_bytes(raw)
+        desc = USBStringDescriptor.from_bytes(string_descriptor(device, index, langid))
         # print(f"{label}: {raw[2:raw[0]].decode('utf-16-le')!r}")
-        print(desc)
+        print(f"{label}: {desc.text!r}")
 
 
 def tree_output():
